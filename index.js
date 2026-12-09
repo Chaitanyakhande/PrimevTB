@@ -1,72 +1,30 @@
 (function () {
     'use strict';
 
-    if (window.__pvTizenBrewLoaded) return;
-    window.__pvTizenBrewLoaded = true;
+    if (window.__pvTizenBrewV2Loaded) return;
+    window.__pvTizenBrewV2Loaded = true;
 
-    var enabled = true;
     var inAdBreak = false;
     var savedMuted = null;
     var savedVolume = null;
     var activeVideo = null;
     var badgeEl = null;
+    var currentFocusEl = null;
 
-    var BLOCKED_HOSTS = [
-        'amazon-adsystem.com',
-        'doubleclick.net',
-        'googlesyndication.com',
-        'fls-na.amazon.com',
-        'fls-eu.amazon.com',
-        'fls-fe.amazon.com'
-    ];
-
-    function isBlockedUrl(url) {
-        if (!enabled || !url || typeof url !== 'string') return false;
-        var lower = url.toLowerCase();
-        for (var i = 0; i < BLOCKED_HOSTS.length; i++) {
-            if (lower.indexOf(BLOCKED_HOSTS[i]) !== -1) return true;
-        }
-        return false;
-    }
-
-    // 1. Lightweight network beacon/ad-script filter (runs at document_start)
-    if (window.fetch) {
-        var origFetch = window.fetch;
-        window.fetch = function (input, init) {
-            var url = typeof input === 'string' ? input : (input && input.url) || '';
-            if (isBlockedUrl(url)) {
-                return Promise.resolve(new Response('', { status: 204, statusText: 'Blocked' }));
-            }
-            return origFetch.apply(this, arguments);
-        };
-    }
-
-    if (window.XMLHttpRequest) {
-        var origOpen = XMLHttpRequest.prototype.open;
-        var origSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function (method, url) {
-            this.__pvBlocked = isBlockedUrl(url);
-            return origOpen.apply(this, arguments);
-        };
-        XMLHttpRequest.prototype.send = function () {
-            if (this.__pvBlocked) {
-                try { this.abort(); } catch (e) {}
-                return;
-            }
-            return origSend.apply(this, arguments);
-        };
-    }
-
-    // 2. Inject lightweight CSS once (avoids expensive full-DOM MutationObserver on TV)
     function injectStyles() {
-        if (document.getElementById('pv-tb-adblock-css')) return;
+        if (document.getElementById('pv-tb-v2-css')) return;
         var style = document.createElement('style');
-        style.id = 'pv-tb-adblock-css';
+        style.id = 'pv-tb-v2-css';
         style.textContent = [
             '[data-card-entity-type="Sponsored"],',
             '[cel_widget_id*="sponsored"],',
             '[aria-label*="Sponsored"],',
             '.s-sponsored-info-icon { display: none !important; }',
+            '.pv-tb-focus {',
+            '  outline: 4px solid #38bdf8 !important;',
+            '  outline-offset: 4px !important;',
+            '  box-shadow: 0 0 24px rgba(56, 189, 248, 0.65) !important;',
+            '}',
             '#pv-tb-badge {',
             '  position: fixed; top: 28px; right: 36px; z-index: 2147483647;',
             '  background: rgba(15, 23, 42, 0.88); color: #38bdf8;',
@@ -79,7 +37,7 @@
         (document.head || document.documentElement).appendChild(style);
     }
 
-    function showBadge(text, autoHideMs) {
+    function showBadge(text) {
         if (!document.body) return;
         if (!badgeEl) {
             badgeEl = document.createElement('div');
@@ -88,19 +46,87 @@
         }
         badgeEl.textContent = text;
         badgeEl.classList.add('visible');
-        if (autoHideMs) {
-            clearTimeout(badgeEl.__hideTimer);
-            badgeEl.__hideTimer = setTimeout(function () {
-                if (badgeEl) badgeEl.classList.remove('visible');
-            }, autoHideMs);
-        }
     }
 
     function hideBadge() {
         if (badgeEl) badgeEl.classList.remove('visible');
     }
 
-    // 3. TV-optimized ad-break detector
+    // Spatial D-Pad navigation for desktop Prime Video pages on a TV remote
+    function getFocusableElements() {
+        var nodes = document.querySelectorAll(
+            'a[href], button:not([disabled]), [role="button"], [tabindex="0"], input'
+        );
+        var list = [];
+        for (var i = 0; i < nodes.length; i++) {
+            var r = nodes[i].getBoundingClientRect();
+            if (r.width > 8 && r.height > 8 && r.bottom >= 0 && r.right >= 0) {
+                list.push({ el: nodes[i], rect: r });
+            }
+        }
+        return list;
+    }
+
+    function setFocus(el) {
+        if (currentFocusEl) currentFocusEl.classList.remove('pv-tb-focus');
+        currentFocusEl = el;
+        if (currentFocusEl) {
+            currentFocusEl.classList.add('pv-tb-focus');
+            try { currentFocusEl.focus({ preventScroll: false }); } catch (e) {}
+            try { currentFocusEl.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' }); } catch (e) {}
+        }
+    }
+
+    function moveFocus(dir) {
+        var items = getFocusableElements();
+        if (!items.length) return;
+        if (!currentFocusEl || !document.contains(currentFocusEl)) {
+            setFocus(items[0].el);
+            return;
+        }
+        var cur = currentFocusEl.getBoundingClientRect();
+        var cx = cur.left + cur.width / 2;
+        var cy = cur.top + cur.height / 2;
+
+        var best = null;
+        var bestScore = Infinity;
+
+        for (var i = 0; i < items.length; i++) {
+            var el = items[i].el;
+            if (el === currentFocusEl) continue;
+            var r = items[i].rect;
+            var nx = r.left + r.width / 2;
+            var ny = r.top + r.height / 2;
+            var dx = nx - cx;
+            var dy = ny - cy;
+
+            if (dir === 'left' && dx >= -10) continue;
+            if (dir === 'right' && dx <= 10) continue;
+            if (dir === 'up' && dy >= -10) continue;
+            if (dir === 'down' && dy <= 10) continue;
+
+            var primary = (dir === 'left' || dir === 'right') ? Math.abs(dx) : Math.abs(dy);
+            var secondary = (dir === 'left' || dir === 'right') ? Math.abs(dy) : Math.abs(dx);
+            var score = primary + secondary * 2.5;
+            if (score < bestScore) {
+                bestScore = score;
+                best = el;
+            }
+        }
+        if (best) setFocus(best);
+    }
+
+    document.addEventListener('keydown', function (e) {
+        if (e.keyCode === 37) { e.preventDefault(); moveFocus('left'); }
+        else if (e.keyCode === 38) { e.preventDefault(); moveFocus('up'); }
+        else if (e.keyCode === 39) { e.preventDefault(); moveFocus('right'); }
+        else if (e.keyCode === 40) { e.preventDefault(); moveFocus('down'); }
+        else if (e.keyCode === 13 && currentFocusEl && document.contains(currentFocusEl)) {
+            currentFocusEl.click();
+        }
+    }, true);
+
+    // Ad-break mute + fast-forward (no fetch/XHR blocking so Play preflight isn't broken)
     var AD_SELECTORS = [
         '.atvwebplayersdk-ad-timer',
         '.atvwebplayersdk-ad-break-banner',
@@ -139,15 +165,12 @@
     }
 
     function tickPlayer() {
-        if (!enabled) return;
-
         if (!activeVideo || !document.contains(activeVideo)) {
             activeVideo = document.querySelector('.webPlayerElement video, video');
         }
         if (!activeVideo) return;
 
         var adActive = isAdPlaying();
-
         if (adActive && !inAdBreak) {
             inAdBreak = true;
             savedMuted = activeVideo.muted;
@@ -165,30 +188,6 @@
         }
     }
 
-    // 4. Remote control shortcuts:
-    //    Red button (403): Toggle AdBlock on/off
-    //    Green button (404): Switch between primevideo.com and amazon.in
-    document.addEventListener('keydown', function (e) {
-        if (e.keyCode === 403) { // ColorF0Red
-            enabled = !enabled;
-            if (!enabled && inAdBreak) {
-                inAdBreak = false;
-                restoreVideo(activeVideo);
-            }
-            showBadge('AdBlock: ' + (enabled ? 'ON' : 'OFF'), 2200);
-        } else if (e.keyCode === 404) { // ColorF1Green
-            var onAmazonIn = location.hostname.indexOf('amazon.in') !== -1;
-            location.href = onAmazonIn
-                ? 'https://www.primevideo.com/'
-                : 'https://www.amazon.in/gp/video/storefront';
-        }
-    });
-
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', injectStyles);
-    } else {
-        injectStyles();
-    }
-
+    injectStyles();
     setInterval(tickPlayer, 350);
 })();

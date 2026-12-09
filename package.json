@@ -1,19 +1,17 @@
 {
   "name": "tizenbrew-primevideo-adblock",
-  "version": "1.0.0",
-  "description": "Optimized Prime Video storefront cleaner and ad-break skipper module for TizenBrew",
+  "version": "1.1.0",
+  "description": "Prime Video TV-navigation helper and ad-break skipper for TizenBrew",
   "packageType": "mods",
-  "appName": "Prime Video (AdBlock)",
+  "appName": "Prime Video (TV Nav + AdBlock)",
   "websiteURL": "https://www.primevideo.com/",
   "main": "index.js",
-  "evaluateScriptOnDocumentStart": true,
+  "evaluateScriptOnDocumentStart": false,
   "keys": [
     "MediaPlayPause",
     "MediaPlay",
     "MediaPause",
     "MediaFastForward",
-    "MediaRewind",
-    "ColorF0Red",
-    "ColorF1Green"
+    "MediaRewind"
   ]
 }
